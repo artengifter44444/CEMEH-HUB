@@ -1508,15 +1508,19 @@ local function farmStep(dt,now,char,hum,root)
             pos=session.goal
             remaining=remaining-distance
             if not arrivedAt then arrivedAt,touchAt=now,now-CFG.TouchInterval-0.001 end
-            if state.under then break end
-            -- Pass through the pickup point even when a frame spans two coins.
-            char:PivotTo(CFrame.lookAt(pos,pos+session.facing)*session.pivotOffset)
+            -- Touch each pickup in the current pose, then spend the remaining frame distance.
+            if state.under then
+                moveFlat(char,root,pos,session.direction,0,false)
+            else
+                char:PivotTo(CFrame.lookAt(pos,pos+session.facing)*session.pivotOffset)
+            end
             if touchInterest then
                 pcall(function()
                     touchInterest(root,coin,0)
                     touchInterest(root,coin,1)
                 end)
             end
+            -- Suppress only this same instance while its removal replicates.
             ignored[coin]=now+1
             local nextCoin,nextGoal=ui.farmTarget(pos,now,char,root,true)
             target,coin=nextCoin,nextCoin
@@ -1537,20 +1541,6 @@ local function farmStep(dt,now,char,hum,root)
             ui.glideStride(session,(pos-beforeStep).Magnitude>0.0001,now)
         end
         farmStatus.Text=coin and (state.fast and "Autofarm: flying" or "Autofarm: moving") or "Autofarm: waiting for nearby coins"
-        if state.under and coin and arrivedAt then
-            farmStatus.Text="Autofarm: collecting"
-            if touchInterest and now-touchAt>=CFG.TouchInterval then
-                touchAt=now
-                pcall(function()
-                    touchInterest(root,coin,0)
-                    touchInterest(root,coin,1)
-                end)
-            end
-            if now-arrivedAt>=0.35 then
-                ignored[coin]=now+3
-                target,arrivedAt=nil,nil
-            end
-        end
         return
     end
     if session and session.mode=="farm" and session.hold and (root.Position-session.hold).Magnitude>4 then
