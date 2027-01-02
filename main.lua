@@ -14,19 +14,17 @@ local playerGui = player:WaitForChild("PlayerGui", 15)
 if not playerGui then error("PlayerGui timeout") end
 
 local CFG = {
-    PauseMs = 1000, MaxPauseMs = 5000,
     FloorClearance = 0.65, MaxFloorThickness = 6, TurnRate = 15,
     VoteCycles = 3,
     -- Approximate preferences, normalized names without spaces.
     SingleLevel = {office2=true,office3=true,workplace=true},
     LargeMaps = {factory=true,milbase=true,militarybase=true,hotel=true,hotel2=true,
         researchfacility=true,biolab=true,logcabin=true},
-    BagThreshold = 50, AboveHeight = 35, SearchInterval = 0.35, TouchTimeout = 0.9,
-    TouchInterval = 0.25
+    BagThreshold = 50, AboveHeight = 35, SearchInterval = 0.35
 }
 local state = {
     grab=false, sheriff = false, combat = false, farm = false, above = false, afk = true, vote = true,
-    season=1, tint=0, alpha=12, silent=false,aimlock=false,fireKey="Q",esp=false,names=false,autoReset=false, fast=false, under=false, speed=10, autoPause = false, pauseMs = CFG.PauseMs, cycles = CFG.VoteCycles
+    season=1, tint=0, alpha=12, silent=false,aimlock=false,fireKey="Q",esp=false,names=false,autoReset=false, fast=false, under=false, speed=10, cycles = CFG.VoteCycles
 }
 local alive = true
 local connections = {}
@@ -64,7 +62,7 @@ function prefs.decode(raw)
     local function valid(n,lo,hi)
         return type(n)=="number" and n>=lo and n<=hi and n%1==0
     end
-    if not valid(p.pauseMs,0,CFG.MaxPauseMs) or not valid(p.cycles,1,20) then return end
+    if not valid(p.cycles,1,20) then return end
     if p.userId~=nil and (not valid(p.userId,1,9007199254740991) or type(p.username)~="string"
         or #p.username>32 or not p.username:match("^[%w_]+$")) then return end
     return p
@@ -98,8 +96,7 @@ function prefs.load(imported)
     state.esp=p.esp==true
     state.names=state.esp and p.names==true
     if type(p.speed)=="number" and p.speed>=10 and p.speed<=32 then state.speed=math.floor(p.speed) end
-    state.autoPause=p.autoPause==true
-    state.pauseMs,state.cycles=p.pauseMs,p.cycles
+    state.cycles=p.cycles
     prefs.userId,prefs.username=p.userId,p.username
     prefs.raw=raw
     prefs.msg="Saved settings restored."
@@ -302,7 +299,7 @@ selectProtected(prefs.userId,prefs.username)
 local function savePrefs()
     if prefs.saving then return end
     prefs.saving=true
-    local p={version=1,owner=player.UserId,place=game.PlaceId,season=state.season,tint=state.tint,alpha=state.alpha,autoReset=state.autoReset,silent=state.silent,aimlock=state.aimlock,fireKey=state.fireKey,esp=state.esp,names=state.names,grab=state.grab,fast=state.fast,under=state.under,speed=state.speed,pauseMs=state.manualMs,autoPause=state.autoPause,
+    local p={version=1,owner=player.UserId,place=game.PlaceId,season=state.season,tint=state.tint,alpha=state.alpha,autoReset=state.autoReset,silent=state.silent,aimlock=state.aimlock,fireKey=state.fireKey,esp=state.esp,names=state.names,grab=state.grab,fast=state.fast,under=state.under,speed=state.speed,
         cycles=state.cycles,userId=selectedId,username=selectedName}
     for _,k in ipairs(prefs.keys) do p[k]=state[k] end
     prefs.storage()
@@ -397,7 +394,7 @@ local sheriffStatus=text(sheriffCard,"Sheriff: off",16,148,286,45,13,false,C.dim
 sheriffStatus.TextWrapped=true
 sheriffStatus.TextTruncate=Enum.TextTruncate.None
 toggle(combatCard,"combat","Teleport + Auto attack",47)
-toggle(farm,"farm","Underfloor TP",48)
+toggle(farm,"farm","Underfloor farm v2",48)
 toggle(farm,"fast","Autofarm",85)
 toggle(farm,"under","Underfloor Autofarm",122)
 toggle(ui.aim,"silent","Silent Aim",48)
@@ -417,7 +414,6 @@ for i,role in ipairs({"Innocent","Murderer","Sheriff"}) do
     text(ui.espCard,role,x+14,130,82,30,13)
 end
 ui.espStatus=text(ui.espCard,"ESP: off",16,169,288,36,12,false,C.dim)
-local autoRow=toggle(farm,"autoPause","Auto Pause",159)
 local fastHint=text(farm,"Upright glide",16,159,286,37,14)
 local autoInfo=text(farm,"",16,196,288,22,12,false,C.dim)
 toggle(farm,"autoReset","Auto Reset after 50 coins",320)
@@ -431,7 +427,7 @@ local voteStatus=text(voting,state.vote and "Vote: waiting for map choice" or "V
 local mapChoice=text(voting,"12 allowed maps · single floor first",16,186,290,72,12,false,C.dim)
 mapChoice.TextWrapped=true
 mapChoice.TextTruncate=Enum.TextTruncate.None
-local sliderTitle=text(farm,"Teleport pause",16,220,180,29,14)
+text(farm,"Speed  (10–32)",16,220,180,29,14)
 local pause=text(farm,"",206,220,96,29,14,true)
 pause.Position=px(238,220)
 pause.Size=px(65,29)
@@ -444,19 +440,17 @@ slider.BackgroundTransparency=1
 local rail=rounded(box(slider,7,15,280,4,C.line),2)
 local fill=rounded(box(rail,0,0,0,4,C.ink),2)
 local dot=rounded(box(rail,-7,-5,14,14,C.ink),7)
-local function setPause(ms)
-    state.pauseMs=math.clamp(math.floor(ms/100+0.5)*100,0,CFG.MaxPauseMs)
-    autoRow.Visible=not (state.fast or state.under)
-    fastHint.Visible=(state.fast or state.under)
-    fastHint.Text=state.under and "Horizontal glide below the floor" or "Flight · half above floor"
-    sliderTitle.Text=(state.fast or state.under) and "Speed  (10–32)" or "Teleport pause"
-    local f=(state.fast or state.under) and (state.speed-10)/22 or state.pauseMs/CFG.MaxPauseMs
+local function showSpeed()
+    fastHint.Text=state.farm and "Face down · close to floor" or
+        state.under and "Horizontal glide below the floor" or
+        state.fast and "Flight · half above floor" or "Select a farm mode"
+    autoInfo.Text=state.farm and "Continuous flight · no pickup delay" or "Speed applies to horizontal and vertical flight"
+    local f=(state.speed-10)/22
     fill.Size=UDim2.new(f,0,1,0)
     dot.Position=UDim2.new(f,-7,0,-5)
-    pause.Text=(state.fast or state.under) and tostring(state.speed) or string.format("%.1f s",state.pauseMs/1000)
+    pause.Text=tostring(state.speed)
 end
-state.manualMs=state.pauseMs
-setPause(state.pauseMs)
+showSpeed()
 local scale=make("UIScale",panel,{Scale=1})
 local function layout()
     local v=canvas.AbsoluteSize
@@ -585,15 +579,9 @@ do
     display()
 end
 gesture(slider,function(pos)
-    if (state.fast or state.under) then
-        local f=math.clamp((pos.X-rail.AbsolutePosition.X)/math.max(1,rail.AbsoluteSize.X),0,1)
-        state.speed=10+math.floor(f*22+0.5)
-        setPause(state.manualMs)
-        return
-    end
-    if state.autoPause and state.farm then return end
-    setPause((pos.X-rail.AbsolutePosition.X)/math.max(1,rail.AbsoluteSize.X)*CFG.MaxPauseMs)
-    state.manualMs=state.pauseMs
+    local f=math.clamp((pos.X-rail.AbsolutePosition.X)/math.max(1,rail.AbsoluteSize.X),0,1)
+    state.speed=10+math.floor(f*22+0.5)
+    showSpeed()
 end)
 -- Hub appearance. Change only visual properties, keeping controls and gameplay state intact.
 do
@@ -1135,7 +1123,7 @@ task.defer(watchDisconnect)
 local container, map, target, platform, session
 local ignored = setmetatable({}, {__mode="k"})
 local cache = {}
-local scanAt, arrivedAt, touchAt = 0, nil, 0
+local scanAt, arrivedAt = 0, nil
 local function character()
     local char = player.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -1253,15 +1241,16 @@ local function moveRoot(char,root,position)
 end
 -- Horizontal pose: the local head axis points along the route,
 -- with the front of the character facing up toward the floor.
-local function moveFlat(char,root,position,direction,dt,snap)
+local function moveFlat(char,root,position,direction,dt)
     local horizontal=Vector3.new(direction.X,0,direction.Z)
     if horizontal.Magnitude>0.05 then
         local desired=math.atan2(horizontal.X,horizontal.Z)
         local angle=(desired-session.yaw+math.pi)%(2*math.pi)-math.pi
-        session.yaw=session.yaw+angle*(snap and 1 or (1-math.exp(-CFG.TurnRate*math.min(dt,0.1))))
+        session.yaw=session.yaw+angle*((1-math.exp(-(state.farm and 8 or CFG.TurnRate)*math.min(dt,0.1))))
     end
     local heading=Vector3.new(math.sin(session.yaw),0,math.cos(session.yaw))
-    local back=Vector3.new(0,-1,0)
+    -- V2 faces down, with the head pointing along the route.
+    local back=Vector3.new(0,state.farm and 1 or -1,0)
     local right=heading:Cross(back)
     local pose=CFrame.fromMatrix(position,right,heading,back)
     root.AssemblyLinearVelocity=Vector3.zero
@@ -1300,37 +1289,7 @@ end
 local bag={epoch=0}
 -- The latch survives character replacement and settings changes.
 local resetContainer=nil
--- Count confirmed gains relative to the first reading of each run.
-local cycle={}
-local function updateCycle(count,now)
-    local enabled=state.autoPause and state.farm
-    if not enabled or not count then
-        cycle.last,cycle.progress,cycle.due=nil,0,0
-        setPause(state.manualMs)
-        autoInfo.Text=(state.fast or state.under) and "Continuous movement · no TP pause" or enabled and "Waiting for bag · manual pause" or
-            (state.autoPause and "Ready · enable Underfloor TP" or "3 coins at 1 s, then 1 at 3 s")
-        return
-    end
-    if cycle.last==nil or count<cycle.last then
-        cycle.progress,cycle.due=0,0
-    elseif count==cycle.last then
-        return
-    else
-        cycle.progress=(cycle.progress+count-cycle.last)%4
-        cycle.due=cycle.progress==3 and now+3 or 0
-    end
-    cycle.last=count
-    if cycle.progress==3 then
-        target,arrivedAt=nil,nil
-        setPause(3000)
-        autoInfo.Text="3/3 · next coin resets pause to 1 s"
-    else
-        setPause(1000)
-        autoInfo.Text=("1 s · %d/3 coins · then 3 s pause"):format(cycle.progress)
-    end
-end
 local function resetBag()
-    updateCycle(nil,0)
     bag={epoch=bag.epoch+1, nextPoll=0, full=false}
 end
 resetBag()
@@ -1339,7 +1298,7 @@ local function pollBag(now,char)
         or bag.busy or now<bag.nextPoll then return end
     local snapshot=bag
     local active=container
-    snapshot.nextPoll=now+((state.autoPause and state.farm) and 0.4 or 1)
+    snapshot.nextPoll=now+1
     snapshot.busy=true
     task.spawn(function()
         local ok,count,roles=pcall(function()
@@ -1355,12 +1314,10 @@ local function pollBag(now,char)
         snapshot.roles=ok and type(roles)=="table" and roles or nil
         snapshot.updated=os.clock()
         if ok and count and count>=0 then
-            updateCycle(count,os.clock())
             ui.reportCoins(active,count,snapshot.roles and snapshot.roles[player.Name])
             snapshot.count=count
             snapshot.full=count>=CFG.BagThreshold
         else
-            updateCycle(nil,0)
             snapshot.count=nil
             snapshot.nextPoll=os.clock()+3
         end
@@ -1409,7 +1366,7 @@ local function nearest(pos,now,fast)
         if validCoin(p,now) then
             local delta=p.Position-pos
             local d=delta.Magnitude
-            if d<dist and (not fast or d<=120) then
+            if d<dist and (not fast or state.farm or d<=120) then
                 best,dist=p,d
             end
         end
@@ -1435,19 +1392,19 @@ function ui.farmTarget(pos,now,char,root,fast)
             end
             params.FilterDescendantsInstances=skip
         end
-        local goal=farmGoal(p.Position,params,root,fast and not state.under,char)
-        if goal then return p,goal,params end
+        local goal=farmGoal(p.Position,params,root,fast and state.fast,char)
+        if goal then return p,goal end
         ignored[p]=now+2
     end
 end
 
--- 4. Autofarm, Underfloor Autofarm and Underfloor TP
+-- 4. Autofarm, Underfloor Autofarm and Underfloor farm v2
 local touchInterest = optional("firetouchinterest")
 local function farmStep(dt,now,char,hum,root)
     if not container or not container:IsDescendantOf(workspace) then
         stopMovement(false); farmStatus.Text="Farm: waiting for round"; return
     end
-    if (state.fast or state.under) then
+    if state.fast or state.under or state.farm then
         -- Do not steer back to an obsolete position after a respawn or correction.
         local pos=root.Position
         if session and session.mode=="farm" and session.hold then
@@ -1496,7 +1453,7 @@ local function farmStep(dt,now,char,hum,root)
             if not coin then break end
             local delta=session.goal-pos
             local distance=delta.Magnitude
-            session.direction=delta
+            if not state.farm or delta.X*delta.X+delta.Z*delta.Z>0.0025 then session.direction=delta end
             if distance<session.bestDistance-0.25 then
                 session.bestDistance=distance
                 session.deadline=now+3
@@ -1508,10 +1465,10 @@ local function farmStep(dt,now,char,hum,root)
             end
             pos=session.goal
             remaining=remaining-distance
-            if not arrivedAt then arrivedAt,touchAt=now,now-CFG.TouchInterval-0.001 end
+            arrivedAt=arrivedAt or now
             -- Touch each pickup in the current pose, then spend the remaining frame distance.
-            if state.under then
-                moveFlat(char,root,pos,session.direction,0,false)
+            if state.under or state.farm then
+                moveFlat(char,root,pos,session.direction or session.facing,0)
             else
                 char:PivotTo(CFrame.lookAt(pos,pos+session.facing)*session.pivotOffset)
             end
@@ -1535,111 +1492,14 @@ local function farmStep(dt,now,char,hum,root)
         session.hold=pos
         root.AssemblyLinearVelocity=Vector3.zero
         root.AssemblyAngularVelocity=Vector3.zero
-        if state.under then
-            moveFlat(char,root,pos,session.direction or session.facing,dt,false)
+        if state.under or state.farm then
+            moveFlat(char,root,pos,session.direction or session.facing,dt)
         else
             char:PivotTo(CFrame.lookAt(pos,pos+session.facing)*session.pivotOffset)
             ui.glideStride(session,(pos-beforeStep).Magnitude>0.0001,now)
         end
-        farmStatus.Text=coin and (state.fast and "Autofarm: flying" or "Autofarm: moving") or "Autofarm: waiting for nearby coins"
+        farmStatus.Text=state.farm and (coin and "V2 · gliding below floor" or "V2 · waiting for coins") or coin and (state.fast and "Autofarm: flying" or "Autofarm: moving") or "Autofarm: waiting for nearby coins"
         return
-    end
-    if session and session.mode=="farm" and session.hold and (root.Position-session.hold).Magnitude>4 then
-        -- A server correction invalidates the previous hold, including during cooldown.
-        if target then ignored[target]=now+2 end
-        stopMovement(false)
-        farmStatus.Text="Farm: checking position"
-        return
-    end
-    local goal,params
-    if validCoin(target,now) and session and session.anchor and (arrivedAt or session.slide)
-        and (target.Position-session.anchor).Magnitude<=2.5 then
-        goal=session.slide and session.slide.goal or session.hold
-    else
-        if session then session.slide=nil end
-        if validCoin(target,now) then ignored[target]=now+2 end
-        target,arrivedAt=nil,nil
-        if now>=cycle.due and (not session or not session.lastJump or now-session.lastJump >= state.pauseMs/1000) then
-            -- Measure from the previous coin, not the underside of its floor.
-            local origin=session and session.anchor or root.Position
-            target,goal,params=ui.farmTarget(origin,now,char,root,false)
-        end
-    end
-    if not target then
-        -- Stay at the last valid underfloor position during short coin respawns,
-        -- rather than travelling back to the original position on every pause.
-        if session and session.mode=="farm" and session.char==char and session.hold
-            and session.hold.Y>workspace.FallenPartsDestroyHeight+15 then
-            noclip()
-            hum.PlatformStand=true
-            moveFlat(char,root,session.hold,Vector3.zero,dt,false)
-        else
-            stopMovement(true)
-        end
-        farmStatus.Text=(now<cycle.due or session and session.lastJump and now-session.lastJump < state.pauseMs/1000)
-            and "Farm: teleport pause" or "Farm: waiting for coins"
-        return
-    end
-    local coin = target
-    beginMovement(char,hum,root,"farm")
-    hum.AutoRotate=false
-    hum.PlatformStand=true
-    noclip()
-
-    -- Jump across gaps and floors. Glide only along a checked flat approach.
-    if not arrivedAt and not session.slide then
-        local delta=goal-root.Position
-        local flat=Vector3.new(delta.X,0,delta.Z)
-        local length=math.min(flat.Magnitude,3)
-        if session.hold and math.abs(delta.Y)<0.12 and length>0.15 and params then
-            local offset=flat.Unit*length
-            local start=goal-offset
-            local clear=true
-            for _,fraction in ipairs({1,0.5}) do
-                local point=farmGoal(coin.Position-offset*fraction,params,root,false,char)
-                if not point or math.abs(point.Y-goal.Y)>0.12 then
-                    clear=false
-                    break
-                end
-            end
-            if clear then
-                session.slide={start=start,goal=goal,offset=offset,time=now,duration=length/22}
-            end
-        end
-        session.anchor=coin.Position
-        session.lastJump=now
-        session.tpDirection=flat
-    end
-    local slide=session.slide
-    if slide then
-        local t=math.clamp((now-slide.time)/slide.duration,0,1)
-        if t<1 then
-            session.hold=slide.start+slide.offset*(t*(2-t))
-            moveFlat(char,root,session.hold,slide.offset,dt,false)
-            farmStatus.Text="Underfloor TP: gliding"
-            return
-        end
-        session.slide=nil
-    end
-    moveFlat(char,root,goal,session.tpDirection or Vector3.zero,dt,not session.hold)
-    session.hold=goal
-    if not arrivedAt then
-        arrivedAt=now
-        touchAt=now-CFG.TouchInterval-0.001
-    end
-    if touchInterest and now-touchAt >= CFG.TouchInterval then
-        touchAt=now
-        pcall(function()
-            touchInterest(root,coin,0)
-            touchInterest(root,coin,1)
-        end)
-    end
-    farmStatus.Text=touchInterest and "Farm: TP / pickup attempt" or "Farm: TP / waiting for contact"
-    if now-arrivedAt > CFG.TouchTimeout then
-        ignored[coin]=now+6
-        target=nil
-        arrivedAt=nil
-        farmStatus.Text="Farm: coin unconfirmed; next"
     end
 end
 
@@ -2944,6 +2804,7 @@ onToggle=function(key)
         target,arrivedAt=nil,nil
         if session and session.mode=="farm" then stopMovement(true) end
         table.clear(ignored)
+        showSpeed()
         key="farm"
     end
     if key=="combat" then sparedId=nil end
@@ -2951,9 +2812,6 @@ onToggle=function(key)
     if key=="autoReset" then
         resetBag()
         scanAt=0
-    elseif key=="autoPause" then
-        updateCycle(nil,0)
-        bag.nextPoll=0
     elseif key=="farm" or key=="above" then
         if key=="farm" and not state.above then resetBag() else bag.nextPoll=0 end
         if session and session.mode=="above" then
@@ -3231,7 +3089,7 @@ bind(RunService.Heartbeat,function(dt)
         elseif state.farm or state.fast or state.under or state.above then
             local char,hum,root=character()
             if char then
-                if (state.above and (state.farm or state.fast or state.under)) or (state.autoPause and state.farm) then pollBag(now,char) end
+                if (state.above and (state.farm or state.fast or state.under)) then pollBag(now,char) end
                 if state.above and not (state.farm or state.fast or state.under) then
                     farmStatus.Text="Above: on map · "..tostring(bag.count or "?").."/50"
                 else
@@ -3273,7 +3131,7 @@ bind(ui.import.Activated,function()
     gate={nextCheck=0,finished=false}
     scanAt=0
     selectProtected(prefs.userId,prefs.username)
-    state.manualMs=state.pauseMs
+    showSpeed()
     resetBag()
     ui.showCycles()
     ui.keyButton.Text=state.fireKey
