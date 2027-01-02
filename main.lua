@@ -1284,7 +1284,8 @@ local function farmGoal(anchor,params,root,fast,char)
     if not part or not part:IsA("BasePart") or hit.Normal.Y<0.95 then return end
     local up=math.abs(part.CFrame.UpVector.Y)
     if up<0.95 or part.Size.Y>CFG.MaxFloorThickness then return end
-    local underside=y-part.Size.Y/up-math.max(0.8,root.Size.Z*0.5+CFG.FloorClearance)
+    local gap=state.farm and 0.18 or CFG.FloorClearance
+    local underside=y-part.Size.Y/up-math.max(0.68,root.Size.Z*0.5+gap)
     if underside<=workspace.FallenPartsDestroyHeight+15 or anchor.Y-underside>10 then return end
     return Vector3.new(anchor.X,underside,anchor.Z)
 end
@@ -1435,7 +1436,7 @@ function ui.farmTarget(pos,now,char,root,fast)
             params.FilterDescendantsInstances=skip
         end
         local goal=farmGoal(p.Position,params,root,fast and not state.under,char)
-        if goal then return p,goal end
+        if goal then return p,goal,params end
         ignored[p]=now+2
     end
 end
@@ -1550,17 +1551,18 @@ local function farmStep(dt,now,char,hum,root)
         farmStatus.Text="Farm: checking position"
         return
     end
-    local goal
-    if validCoin(target,now) and session and session.anchor and arrivedAt
+    local goal,params
+    if validCoin(target,now) and session and session.anchor and (arrivedAt or session.slide)
         and (target.Position-session.anchor).Magnitude<=2.5 then
-        goal=session.hold
+        goal=session.slide and session.slide.goal or session.hold
     else
+        if session then session.slide=nil end
         if validCoin(target,now) then ignored[target]=now+2 end
         target,arrivedAt=nil,nil
         if now>=cycle.due and (not session or not session.lastJump or now-session.lastJump >= state.pauseMs/1000) then
             -- Measure from the previous coin, not the underside of its floor.
             local origin=session and session.anchor or root.Position
-            target,goal=ui.farmTarget(origin,now,char,root,false)
+            target,goal,params=ui.farmTarget(origin,now,char,root,false)
         end
     end
     if not target then
@@ -1584,17 +1586,46 @@ local function farmStep(dt,now,char,hum,root)
     hum.PlatformStand=true
     noclip()
 
-    -- One direct jump per target. Hold the pose while waiting for pickup.
-    if not arrivedAt then
-        moveFlat(char,root,goal,goal-root.Position,dt,true)
+    -- Jump across gaps and floors. Glide only along a checked flat approach.
+    if not arrivedAt and not session.slide then
+        local delta=goal-root.Position
+        local flat=Vector3.new(delta.X,0,delta.Z)
+        local length=math.min(flat.Magnitude,3)
+        if session.hold and math.abs(delta.Y)<0.12 and length>0.15 and params then
+            local offset=flat.Unit*length
+            local start=goal-offset
+            local clear=true
+            for _,fraction in ipairs({1,0.5}) do
+                local point=farmGoal(coin.Position-offset*fraction,params,root,false,char)
+                if not point or math.abs(point.Y-goal.Y)>0.12 then
+                    clear=false
+                    break
+                end
+            end
+            if clear then
+                session.slide={start=start,goal=goal,offset=offset,time=now,duration=length/22}
+            end
+        end
         session.anchor=coin.Position
         session.lastJump=now
-        session.hold=goal
+        session.tpDirection=flat
+    end
+    local slide=session.slide
+    if slide then
+        local t=math.clamp((now-slide.time)/slide.duration,0,1)
+        if t<1 then
+            session.hold=slide.start+slide.offset*(t*(2-t))
+            moveFlat(char,root,session.hold,slide.offset,dt,false)
+            farmStatus.Text="Underfloor TP: gliding"
+            return
+        end
+        session.slide=nil
+    end
+    moveFlat(char,root,goal,session.tpDirection or Vector3.zero,dt,not session.hold)
+    session.hold=goal
+    if not arrivedAt then
         arrivedAt=now
         touchAt=now-CFG.TouchInterval-0.001
-    else
-        moveFlat(char,root,goal,Vector3.zero,dt,false)
-        session.hold=goal
     end
     if touchInterest and now-touchAt >= CFG.TouchInterval then
         touchAt=now
