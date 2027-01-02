@@ -1440,6 +1440,20 @@ function ui.endPickup(owner)
         pcall(touchInterest,owner.root,pickup.item,1)
     end
 end
+-- Find the token's lower face along the vertical through its center.
+-- In the face-down pose the root's local Z axis is vertical.
+function ui.v2ContactPoint(coin,root,base)
+    local size,cf=coin.Size,coin.CFrame
+    if not size or not cf then return base end
+    local half=0.5*math.min(
+        size.X/math.max(math.abs(cf.RightVector.Y),1e-6),
+        size.Y/math.max(math.abs(cf.UpVector.Y),1e-6),
+        size.Z/math.max(math.abs(cf.LookVector.Y),1e-6))
+    local depth=root.Size.Z*0.5
+    local overlap=math.min(0.14,half,depth)
+    local y=math.max(base.Y,coin.Position.Y-half-depth+overlap)
+    return Vector3.new(base.X,y,base.Z)
+end
 -- Keep one contact open until the result or timeout. No second attempt.
 function ui.teleportV2(dt,now,char,hum,root)
     if session and (session.char~=char or session.root~=root) then stopMovement(false) end
@@ -1476,6 +1490,7 @@ function ui.teleportV2(dt,now,char,hum,root)
         local elapsed=now-pending.start
         if counted or gone or moved or elapsed>=0.48 then
             ui.endPickup(session)
+            session.hold=pending.below
             if counted and state.above then
                 ui.v2Rest(now,char,hum,root)
                 return
@@ -1494,7 +1509,7 @@ function ui.teleportV2(dt,now,char,hum,root)
             if safe then session.safe=safe end
             session.awaitCount=nil
             session.direction=goal-root.Position
-            session.hold=goal
+            session.hold=ui.v2ContactPoint(coin,root,goal)
             session.pickup={item=coin,point=coin.Position,below=goal,start=now,count=bag.count}
             session.nextJump=now+CFG.V2Interval
             ignored[coin]=now+2*CFG.V2Interval
