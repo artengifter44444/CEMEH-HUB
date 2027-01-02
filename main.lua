@@ -421,7 +421,7 @@ toggle(farm,"autoReset","Auto Reset after 50 coins",320)
 toggle(above,"above","Platform above map / lobby",47)
 toggle(voting,"vote","Auto Map Vote + Reset",47)
 toggle(client,"afk","Anti-AFK",47)
-text(above,"Lobby / 50 coins ↑   Round start ↓",16,82,290,20,12,false,C.dim)
+text(above,"Lobby / 50 ↑ · V2 after each coin ↑",16,82,290,20,12,false,C.dim)
 local reconnectStatus=text(client,"Auto Rejoin: checking",16,82,290,20,12,false,C.dim)
 local farmStatus=text(farm,"Farm: off",16,288,288,28,12,false,C.dim)
 local voteStatus=text(voting,state.vote and "Vote: waiting for map choice" or "Vote: off",16,161,288,24,12,false,C.dim)
@@ -445,7 +445,7 @@ local function showSpeed()
     slider.Visible=not state.farm
     ui.speedTitle.Text=state.farm and "Teleport interval" or "Speed  (10–32)"
     if state.farm then
-        fastHint.Text="Random coin · return below floor"
+        fastHint.Text="Random coin · below floor only"
         autoInfo.Text="Instant teleport · fixed interval"
         pause.Text=string.format("%.1f s",CFG.V2Interval)
         return
@@ -1437,8 +1437,23 @@ function ui.endPickup(owner)
 end
 -- Keep one contact open until the result or timeout. No second attempt.
 function ui.teleportV2(dt,now,char,hum,root)
-    if session and (session.char~=char or session.root~=root or session.mode~="farm") then
-        stopMovement(false)
+    if session and (session.char~=char or session.root~=root) then stopMovement(false) end
+    local resting=session and session.mode=="above" and session.v2Map==container and state.above
+    if session and session.mode~="farm" and not resting then stopMovement(false) end
+    if resting and now<session.nextJump then return end
+    -- Let the initial bag request establish the pre-pickup count.
+    if state.above and not session and bag.count==nil and bag.busy then
+        bag.v2BaselineUntil=bag.v2BaselineUntil or now+0.8
+        if now<bag.v2BaselineUntil then
+            farmStatus.Text="V2 · reading bag"
+            return
+        end
+    end
+    -- A delayed bag update can arrive after the coin disappears.
+    if session and session.awaitCount and state.above and bag.count
+        and bag.count>session.awaitCount and (bag.readAt or -1)>session.awaitStart then
+        ui.v2Rest(now,char,hum,root)
+        return
     end
     if session and session.hold and (root.Position-session.hold).Magnitude>4 then
         stopMovement(false)
@@ -1455,17 +1470,26 @@ function ui.teleportV2(dt,now,char,hum,root)
             and (bag.readAt or -1)>pending.start
         local elapsed=now-pending.start
         if counted or gone or moved or elapsed>=0.48 then
-            session.hold=pending.below
             ui.endPickup(session)
+            if counted and state.above then
+                ui.v2Rest(now,char,hum,root)
+                return
+            end
+            if state.above and pending.count then
+                session.awaitCount,session.awaitStart=pending.count,pending.start
+            end
             farmStatus.Text=counted and "V2 · bag increased" or
                 (gone and "V2 · coin gone" or pending.issue or "V2 · pickup unconfirmed")
         end
     elseif not session or now>=(session.nextJump or 0) then
         local coin,goal=ui.farmTarget(nil,now,char,root,false)
         if coin then
+            local safe=resting and session.safe
             beginMovement(char,hum,root,"farm")
+            if safe then session.safe=safe end
+            session.awaitCount=nil
             session.direction=goal-root.Position
-            session.hold=coin.Position
+            session.hold=goal
             session.pickup={item=coin,point=coin.Position,below=goal,start=now,count=bag.count}
             session.nextJump=now+CFG.V2Interval
             ignored[coin]=now+2*CFG.V2Interval
@@ -1473,6 +1497,7 @@ function ui.teleportV2(dt,now,char,hum,root)
             farmStatus.Text="V2 · collecting"
         else
             if session then session.nextJump=now+0.1 end
+            if resting then return end
             farmStatus.Text="V2 · waiting for coins"
         end
     end
@@ -1638,6 +1663,17 @@ local function aboveStep(char,hum,root,lobby)
         char:PivotTo(CFrame.new(goal)*root.CFrame:ToObjectSpace(char:GetPivot()))
     end
     farmStatus.Text=lobby and "Above lobby · waiting for round" or (state.farm or state.fast or state.under) and "Above: 50 coins / platform" or "Above: platform active"
+end
+
+-- The temporary platform must not latch the full-bag state.
+function ui.v2Rest(now,char,hum,root)
+    local due=session.nextJump or now
+    aboveStep(char,hum,root,false)
+    if session and session.mode=="above" then
+        session.v2Map=container
+        session.nextJump=math.max(due,now+0.08)
+        farmStatus.Text="V2 · above map · "..tostring(bag.count).."/50"
+    end
 end
 
 -- Use a floor below a map spawn, or below a live coin if spawn markers are absent.
@@ -2460,7 +2496,7 @@ local function sheriffTarget(now,manualAim)
     if not own or now-(bag.updated or 0)>2 then return nil,"Waiting for role data" end
     if not roleAlive(own) or own.Role=="Murderer" then return nil,"Waiting for an active gun holder" end
     if not manualAim and own.Role~="Sheriff" then
-        if not state.grab then return nil,"Waiting for Sheriff role" end
+        if own.Role~="Hero" and not state.grab then return nil,"Waiting for Sheriff role" end
         if not ui.ownedGun() then return nil,"Waiting for dropped gun" end
     end
     local count=tonumber(own.Coins)
@@ -2562,13 +2598,19 @@ local function sheriffStep(now)
             restoreShot(); return true
         end
         s.camera.CFrame=CFrame.lookAt(root.Position+Vector3.new(0,1.4,0),aim)
+        local activated=pcall(function() s.gun:Activate() end)
+        if not activated then
+            sheriffDue=now+0.6
+            sheriffStatus.Text="Gun activation failed"
+            restoreShot()
+            return true
+        end
         s.fired=true
         s.backAt=now+0.18
         bag.lastShotSample=bag.updated
         sheriffDue=now+2.5
         bag.nextPoll=now+0.3
         sheriffStatus.Text="Shot attempted · checking role"
-        s.gun:Activate()
         return true
     end
     if bag.lastShotSample and bag.updated<=bag.lastShotSample then return false end
@@ -2581,27 +2623,29 @@ local function sheriffStep(now)
     end
     if gun.Parent~=char then hum:EquipTool(gun); sheriffDue=now+0.25; return false end
     local camera=workspace.CurrentCamera
-    if not camera or camera.CameraType==Enum.CameraType.Scriptable or not gun.Enabled then return false end
+    if not camera or camera.CameraType==Enum.CameraType.Scriptable or not gun.Enabled then
+        sheriffStatus.Text=not gun.Enabled and "Waiting for Gun cooldown" or "Waiting for camera"
+        sheriffDue=now+0.15
+        return false
+    end
     local aim=targetRoot.Position
     local last=bag.shotRoute
     if not last or last.target~=targetRoot or (aim-last.anchor).Magnitude>5 then
-        last={anchor=aim,target=targetRoot,tries=0}
+        last={anchor=aim,target=targetRoot}
         bag.shotRoute=last
     end
-    if last.tries>=2 then
-        sheriffStatus.Text="Paused · waiting for target to move"
-        sheriffDue=now+0.4
-        return false
-    end
     local pos=ui.shotPosition(char,hum,root,targetRoot,last.position)
+    if not pos and last.position then
+        pos=ui.shotPosition(char,hum,root,targetRoot,nil)
+    end
     if not pos then
         sheriffStatus.Text="Waiting for a clear position"
         sheriffDue=now+0.5
         return false
     end
-    last.tries=last.tries+1
     last.position=pos
-    sheriffDue=now+2.5
+    -- Only a fired shot uses the full weapon cooldown.
+    sheriffDue=now+0.6
     shot={char=char,hum=hum,root=root,origin=char:GetPivot(),auto=hum.AutoRotate,
         stand=hum.PlatformStand,camera=camera,view=camera.CFrame,kind=camera.CameraType,
         gun=gun,target=targetRoot,position=pos,mapRef=container,fireAt=now+0.16,timeout=now+1}
@@ -3190,7 +3234,7 @@ bind(RunService.Heartbeat,function(dt)
                     farmStatus.Text="Above: on map · "..tostring(bag.count or "?").."/50"
                 else
                     farmStep(dt,now,char,hum,root)
-                    if state.above and container then
+                    if state.above and container and not state.farm then
                         farmStatus.Text=bag.count and ("Above Map: "..bag.count.."/50")
                             or "Above Map: bag unavailable"
                     end
