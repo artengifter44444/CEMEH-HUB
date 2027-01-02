@@ -1200,6 +1200,7 @@ local function stopMovement(restore)
     target, arrivedAt = nil,nil
     if session then
         local old = session
+        ui.endPickup(old)
         ui.releaseStride(old)
         session = nil
         if player.Character == old.char and old.root.Parent and old.hum.Health > 0 then
@@ -1425,7 +1426,16 @@ end
 
 -- 4. Autofarm, Underfloor Autofarm and Underfloor farm v2
 local touchInterest = optional("firetouchinterest")
--- Contact the coin first, then hold below its floor until the next jump.
+-- Pair each start with one release, even if the mode is switched off.
+function ui.endPickup(owner)
+    local pickup=owner.pickup
+    if not pickup then return end
+    owner.pickup=nil
+    if pickup.started then
+        pcall(touchInterest,owner.root,pickup.item,1)
+    end
+end
+-- Keep one contact open until the result or timeout. No second attempt.
 function ui.teleportV2(dt,now,char,hum,root)
     if session and (session.char~=char or session.root~=root or session.mode~="farm") then
         stopMovement(false)
@@ -1446,12 +1456,9 @@ function ui.teleportV2(dt,now,char,hum,root)
         local elapsed=now-pending.start
         if counted or gone or moved or elapsed>=0.48 then
             session.hold=pending.below
-            session.pickup=nil
+            ui.endPickup(session)
             farmStatus.Text=counted and "V2 · bag increased" or
-                (gone and "V2 · coin gone" or "V2 · pickup unconfirmed")
-        elseif not pending.retried and elapsed>=0.20 then
-            pending.retried=true
-            contact=item
+                (gone and "V2 · coin gone" or pending.issue or "V2 · pickup unconfirmed")
         end
     elseif not session or now>=(session.nextJump or 0) then
         local coin,goal=ui.farmTarget(nil,now,char,root,false)
@@ -1474,11 +1481,16 @@ function ui.teleportV2(dt,now,char,hum,root)
     hum.PlatformStand=true
     noclip()
     moveFlat(char,root,session.hold,session.direction or Vector3.zero,dt)
-    if contact and touchInterest then
-        pcall(function()
-            touchInterest(root,contact,0)
-            touchInterest(root,contact,1)
-        end)
+    if contact then
+        local pickup=session.pickup
+        if touchInterest then
+            local ok,result=pcall(touchInterest,root,contact,0)
+            pickup.started=ok and result~=false
+            if not pickup.started then pickup.issue="V2 · touch failed" end
+        else
+            pickup.issue="V2 · physical contact only"
+        end
+        if pickup.issue then farmStatus.Text=pickup.issue end
     end
     if session.pickup then pollBag(now,char) end
 end
