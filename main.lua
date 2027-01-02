@@ -14,7 +14,7 @@ local playerGui = player:WaitForChild("PlayerGui", 15)
 if not playerGui then error("PlayerGui timeout") end
 
 local CFG = {
-    V2Interval = 0.7,
+    V2Interval = 0.8,
     FloorClearance = 0.65, MaxFloorThickness = 6, TurnRate = 15,
     VoteCycles = 3,
     -- Approximate preferences, normalized names without spaces.
@@ -445,7 +445,7 @@ local function showSpeed()
     slider.Visible=not state.farm
     ui.speedTitle.Text=state.farm and "Teleport interval" or "Speed  (10–32)"
     if state.farm then
-        fastHint.Text="Face down · random coin"
+        fastHint.Text="Random coin · return below floor"
         autoInfo.Text="Instant teleport · fixed interval"
         pause.Text=string.format("%.1f s",CFG.V2Interval)
         return
@@ -1307,7 +1307,7 @@ local function pollBag(now,char)
         or bag.busy or now<bag.nextPoll then return end
     local snapshot=bag
     local active=container
-    snapshot.nextPoll=now+1
+    snapshot.nextPoll=now+(state.farm and 0.35 or 1)
     snapshot.busy=true
     task.spawn(function()
         local ok,count,roles=pcall(function()
@@ -1324,6 +1324,7 @@ local function pollBag(now,char)
         snapshot.updated=os.clock()
         if ok and count and count>=0 then
             ui.reportCoins(active,count,snapshot.roles and snapshot.roles[player.Name])
+            snapshot.readAt=now
             snapshot.count=count
             snapshot.full=count>=CFG.BagThreshold
         else
@@ -1424,7 +1425,7 @@ end
 
 -- 4. Autofarm, Underfloor Autofarm and Underfloor farm v2
 local touchInterest = optional("firetouchinterest")
--- V2 jumps directly to a checked underside. One arrival per interval, even after lag.
+-- Contact the coin first, then hold below its floor until the next jump.
 function ui.teleportV2(dt,now,char,hum,root)
     if session and (session.char~=char or session.root~=root or session.mode~="farm") then
         stopMovement(false)
@@ -1434,31 +1435,52 @@ function ui.teleportV2(dt,now,char,hum,root)
         farmStatus.Text="V2 · position changed"
         return
     end
-    local coin,goal
-    if not session or now>=(session.nextJump or 0) then
-        coin,goal=ui.farmTarget(nil,now,char,root,false)
+    local contact
+    local pending=session and session.pickup
+    if pending then
+        local item=pending.item
+        local gone=not item.Parent or not item:IsDescendantOf(container)
+        local moved=not gone and (item.Position-pending.point).Magnitude>1
+        local counted=pending.count and bag.count and bag.count>pending.count
+            and (bag.readAt or -1)>pending.start
+        local elapsed=now-pending.start
+        if counted or gone or moved or elapsed>=0.48 then
+            session.hold=pending.below
+            session.pickup=nil
+            farmStatus.Text=counted and "V2 · bag increased" or
+                (gone and "V2 · coin gone" or "V2 · pickup unconfirmed")
+        elseif not pending.retried and elapsed>=0.20 then
+            pending.retried=true
+            contact=item
+        end
+    elseif not session or now>=(session.nextJump or 0) then
+        local coin,goal=ui.farmTarget(nil,now,char,root,false)
         if coin then
             beginMovement(char,hum,root,"farm")
             session.direction=goal-root.Position
-            session.hold=goal
+            session.hold=coin.Position
+            session.pickup={item=coin,point=coin.Position,below=goal,start=now,count=bag.count}
             session.nextJump=now+CFG.V2Interval
             ignored[coin]=now+2*CFG.V2Interval
-        elseif session then
-            session.nextJump=now+0.1
+            contact=coin
+            farmStatus.Text="V2 · collecting"
+        else
+            if session then session.nextJump=now+0.1 end
+            farmStatus.Text="V2 · waiting for coins"
         end
-        farmStatus.Text=coin and "V2 · teleported below coin" or "V2 · waiting for coins"
     end
     if not session or not session.hold then return end
     hum.AutoRotate=false
     hum.PlatformStand=true
     noclip()
     moveFlat(char,root,session.hold,session.direction or Vector3.zero,dt)
-    if coin and touchInterest then
+    if contact and touchInterest then
         pcall(function()
-            touchInterest(root,coin,0)
-            touchInterest(root,coin,1)
+            touchInterest(root,contact,0)
+            touchInterest(root,contact,1)
         end)
     end
+    if session.pickup then pollBag(now,char) end
 end
 local function farmStep(dt,now,char,hum,root)
     if not container or not container:IsDescendantOf(workspace) then
@@ -2088,8 +2110,9 @@ local function voteStep(now)
     r.height=math.max(3,hum.HipHeight+root.Size.Y/2)+0.1
     r.phase="land"
     moveRoot(char,root,top+Vector3.new(0,r.height,0))
-    r.due=now+0.4
-    voteStatus.Text="Reset in 0.4 s · "..(r.done+1).."/"..r.limit
+    r.due=now+0.06
+    gate.nextCheck=r.due
+    voteStatus.Text="Reset in 0.06 s · "..(r.done+1).."/"..r.limit
 end
 
 -- Use the same round snapshot as the coin counter. No role data, no attack.
