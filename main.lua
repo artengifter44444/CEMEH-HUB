@@ -14,7 +14,7 @@ local playerGui = player:WaitForChild("PlayerGui", 15)
 if not playerGui then error("PlayerGui timeout") end
 
 local CFG = {
-    V2Interval = 0.8,
+    V2Interval = 0.7,
     FloorClearance = 0.65, MaxFloorThickness = 6, TurnRate = 15,
     VoteCycles = 3,
     -- Approximate preferences, normalized names without spaces.
@@ -445,7 +445,7 @@ local function showSpeed()
     slider.Visible=not state.farm
     ui.speedTitle.Text=state.farm and "Teleport interval" or "Speed  (10–32)"
     if state.farm then
-        fastHint.Text="Face down · nearest coin"
+        fastHint.Text="Face down · random coin"
         autoInfo.Text="Instant teleport · fixed interval"
         pause.Text=string.format("%.1f s",CFG.V2Interval)
         return
@@ -1383,11 +1383,26 @@ local function nearest(pos,now,fast)
     return best
 end
 
--- Check a bounded number of nearby targets before each move.
+-- V2 samples the entire live map without replacement. Flight modes stay nearest-first.
 function ui.farmTarget(pos,now,char,root,fast)
-    local params
-    for attempt=1,4 do
-        local p=nearest(pos,now,fast)
+    local params,pool
+    if state.farm then
+        pool={}
+        for _,part in ipairs(cache) do
+            if validCoin(part,now) then pool[#pool+1]=part end
+        end
+    end
+    for attempt=1,pool and math.min(#pool,12) or 4 do
+        local p
+        if pool then
+            local n=#pool
+            local index=math.random(1,n)
+            p=pool[index]
+            pool[index]=pool[n]
+            pool[n]=nil
+        else
+            p=nearest(pos,now,fast)
+        end
         if not p then return end
         if not params then
             params=RaycastParams.new()
@@ -1421,13 +1436,11 @@ function ui.teleportV2(dt,now,char,hum,root)
     end
     local coin,goal
     if not session or now>=(session.nextJump or 0) then
-        local origin=session and session.anchor or root.Position
-        coin,goal=ui.farmTarget(origin,now,char,root,false)
+        coin,goal=ui.farmTarget(nil,now,char,root,false)
         if coin then
             beginMovement(char,hum,root,"farm")
             session.direction=goal-root.Position
             session.hold=goal
-            session.anchor=coin.Position
             session.nextJump=now+CFG.V2Interval
             ignored[coin]=now+2*CFG.V2Interval
         elseif session then
