@@ -14,6 +14,7 @@ local playerGui = player:WaitForChild("PlayerGui", 15)
 if not playerGui then error("PlayerGui timeout") end
 
 local CFG = {
+    V2Interval = 0.8,
     FloorClearance = 0.65, MaxFloorThickness = 6, TurnRate = 15,
     VoteCycles = 3,
     -- Approximate preferences, normalized names without spaces.
@@ -427,7 +428,7 @@ local voteStatus=text(voting,state.vote and "Vote: waiting for map choice" or "V
 local mapChoice=text(voting,"12 allowed maps · single floor first",16,186,290,72,12,false,C.dim)
 mapChoice.TextWrapped=true
 mapChoice.TextTruncate=Enum.TextTruncate.None
-text(farm,"Speed  (10–32)",16,220,180,29,14)
+ui.speedTitle=text(farm,"Speed  (10–32)",16,220,180,29,14)
 local pause=text(farm,"",206,220,96,29,14,true)
 pause.Position=px(238,220)
 pause.Size=px(65,29)
@@ -441,10 +442,17 @@ local rail=rounded(box(slider,7,15,280,4,C.line),2)
 local fill=rounded(box(rail,0,0,0,4,C.ink),2)
 local dot=rounded(box(rail,-7,-5,14,14,C.ink),7)
 local function showSpeed()
-    fastHint.Text=state.farm and "Face down · close to floor" or
-        state.under and "Horizontal glide below the floor" or
+    slider.Visible=not state.farm
+    ui.speedTitle.Text=state.farm and "Teleport interval" or "Speed  (10–32)"
+    if state.farm then
+        fastHint.Text="Face down · nearest coin"
+        autoInfo.Text="Instant teleport · fixed interval"
+        pause.Text=string.format("%.1f s",CFG.V2Interval)
+        return
+    end
+    fastHint.Text=state.under and "Horizontal glide below the floor" or
         state.fast and "Flight · half above floor" or "Select a farm mode"
-    autoInfo.Text=state.farm and "Continuous flight · no pickup delay" or "Speed applies to horizontal and vertical flight"
+    autoInfo.Text="Speed applies to horizontal and vertical flight"
     local f=(state.speed-10)/22
     fill.Size=UDim2.new(f,0,1,0)
     dot.Position=UDim2.new(f,-7,0,-5)
@@ -579,6 +587,7 @@ do
     display()
 end
 gesture(slider,function(pos)
+    if state.farm then return end
     local f=math.clamp((pos.X-rail.AbsolutePosition.X)/math.max(1,rail.AbsoluteSize.X),0,1)
     state.speed=10+math.floor(f*22+0.5)
     showSpeed()
@@ -1366,7 +1375,7 @@ local function nearest(pos,now,fast)
         if validCoin(p,now) then
             local delta=p.Position-pos
             local d=delta.Magnitude
-            if d<dist and (not fast or state.farm or d<=120) then
+            if d<dist and (not fast or d<=120) then
                 best,dist=p,d
             end
         end
@@ -1400,11 +1409,50 @@ end
 
 -- 4. Autofarm, Underfloor Autofarm and Underfloor farm v2
 local touchInterest = optional("firetouchinterest")
+-- V2 jumps directly to a checked underside. One arrival per interval, even after lag.
+function ui.teleportV2(dt,now,char,hum,root)
+    if session and (session.char~=char or session.root~=root or session.mode~="farm") then
+        stopMovement(false)
+    end
+    if session and session.hold and (root.Position-session.hold).Magnitude>4 then
+        stopMovement(false)
+        farmStatus.Text="V2 · position changed"
+        return
+    end
+    local coin,goal
+    if not session or now>=(session.nextJump or 0) then
+        local origin=session and session.anchor or root.Position
+        coin,goal=ui.farmTarget(origin,now,char,root,false)
+        if coin then
+            beginMovement(char,hum,root,"farm")
+            session.direction=goal-root.Position
+            session.hold=goal
+            session.anchor=coin.Position
+            session.nextJump=now+CFG.V2Interval
+            ignored[coin]=now+2*CFG.V2Interval
+        elseif session then
+            session.nextJump=now+0.1
+        end
+        farmStatus.Text=coin and "V2 · teleported below coin" or "V2 · waiting for coins"
+    end
+    if not session or not session.hold then return end
+    hum.AutoRotate=false
+    hum.PlatformStand=true
+    noclip()
+    moveFlat(char,root,session.hold,session.direction or Vector3.zero,dt)
+    if coin and touchInterest then
+        pcall(function()
+            touchInterest(root,coin,0)
+            touchInterest(root,coin,1)
+        end)
+    end
+end
 local function farmStep(dt,now,char,hum,root)
     if not container or not container:IsDescendantOf(workspace) then
         stopMovement(false); farmStatus.Text="Farm: waiting for round"; return
     end
-    if state.fast or state.under or state.farm then
+    if state.farm then return ui.teleportV2(dt,now,char,hum,root) end
+    if state.fast or state.under then
         -- Do not steer back to an obsolete position after a respawn or correction.
         local pos=root.Position
         if session and session.mode=="farm" and session.hold then
@@ -1453,7 +1501,7 @@ local function farmStep(dt,now,char,hum,root)
             if not coin then break end
             local delta=session.goal-pos
             local distance=delta.Magnitude
-            if not state.farm or delta.X*delta.X+delta.Z*delta.Z>0.0025 then session.direction=delta end
+            session.direction=delta
             if distance<session.bestDistance-0.25 then
                 session.bestDistance=distance
                 session.deadline=now+3
@@ -1467,7 +1515,7 @@ local function farmStep(dt,now,char,hum,root)
             remaining=remaining-distance
             arrivedAt=arrivedAt or now
             -- Touch each pickup in the current pose, then spend the remaining frame distance.
-            if state.under or state.farm then
+            if state.under then
                 moveFlat(char,root,pos,session.direction or session.facing,0)
             else
                 char:PivotTo(CFrame.lookAt(pos,pos+session.facing)*session.pivotOffset)
@@ -1492,13 +1540,13 @@ local function farmStep(dt,now,char,hum,root)
         session.hold=pos
         root.AssemblyLinearVelocity=Vector3.zero
         root.AssemblyAngularVelocity=Vector3.zero
-        if state.under or state.farm then
+        if state.under then
             moveFlat(char,root,pos,session.direction or session.facing,dt)
         else
             char:PivotTo(CFrame.lookAt(pos,pos+session.facing)*session.pivotOffset)
             ui.glideStride(session,(pos-beforeStep).Magnitude>0.0001,now)
         end
-        farmStatus.Text=state.farm and (coin and "V2 · gliding below floor" or "V2 · waiting for coins") or coin and (state.fast and "Autofarm: flying" or "Autofarm: moving") or "Autofarm: waiting for nearby coins"
+        farmStatus.Text=coin and (state.fast and "Autofarm: flying" or "Autofarm: moving") or "Autofarm: waiting for nearby coins"
         return
     end
 end
