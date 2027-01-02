@@ -445,7 +445,7 @@ local function showSpeed()
     slider.Visible=not state.farm
     ui.speedTitle.Text=state.farm and "Teleport interval" or "Speed  (10–32)"
     if state.farm then
-        fastHint.Text="Random coin · below floor only"
+        fastHint.Text="Random coin · in floor"
         autoInfo.Text="Instant teleport · fixed interval"
         pause.Text=string.format("%.1f s",CFG.V2Interval)
         return
@@ -1282,9 +1282,14 @@ local function farmGoal(anchor,params,root,fast,char)
     local part=hit.Instance
     if not part or not part:IsA("BasePart") or hit.Normal.Y<0.95 then return end
     local up=math.abs(part.CFrame.UpVector.Y)
-    if up<0.95 or part.Size.Y>CFG.MaxFloorThickness then return end
-    local gap=state.farm and 0.18 or CFG.FloorClearance
-    local underside=y-part.Size.Y/up-math.max(0.68,root.Size.Z*0.5+gap)
+    if up<0.95 then return end
+    if state.farm then
+        -- V2 lies just inside the upper face, even on thin floor panels.
+        local inset=math.min(0.1,part.Size.Y/(2*up))
+        return Vector3.new(anchor.X,y-inset,anchor.Z)
+    end
+    if part.Size.Y>CFG.MaxFloorThickness then return end
+    local underside=y-part.Size.Y/up-math.max(0.68,root.Size.Z*0.5+CFG.FloorClearance)
     if underside<=workspace.FallenPartsDestroyHeight+15 or anchor.Y-underside>10 then return end
     return Vector3.new(anchor.X,underside,anchor.Z)
 end
@@ -2150,14 +2155,12 @@ local function voteStep(now)
     r.slot,r.board=candidate.slot,candidate.board
     if session and session.lobby then stopMovement(true) end
     local pad=candidate.part
-    local top=pad.Position+Vector3.new(0,candidate.height/2,0)
     r.characterMap=container
     r.pad,r.title=pad,candidate.title
     mapChoice.Text="Selected: "..candidate.title.."\n"..ui.voteRows
     r.previous=char
-    r.height=math.max(3,hum.HipHeight+root.Size.Y/2)+0.1
     r.phase="land"
-    moveRoot(char,root,top+Vector3.new(0,r.height,0))
+    moveRoot(char,root,pad.Position)
     r.due=now+0.06
     gate.nextCheck=r.due
     voteStatus.Text="Reset in 0.06 s · "..(r.done+1).."/"..r.limit
