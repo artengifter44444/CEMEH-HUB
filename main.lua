@@ -14,7 +14,7 @@ local playerGui = player:WaitForChild("PlayerGui", 15)
 if not playerGui then error("PlayerGui timeout") end
 
 local CFG = {
-    V2Interval = 0.8,
+    V2Speed = 26,
     FloorClearance = 0.65, MaxFloorThickness = 6, TurnRate = 15,
     VoteCycles = 3,
     -- Approximate preferences, normalized names without spaces.
@@ -443,11 +443,11 @@ local fill=rounded(box(rail,0,0,0,4,C.ink),2)
 local dot=rounded(box(rail,-7,-5,14,14,C.ink),7)
 local function showSpeed()
     slider.Visible=not state.farm
-    ui.speedTitle.Text=state.farm and "Teleport interval" or "Speed  (10–32)"
+    ui.speedTitle.Text=state.farm and "TP speed" or "Speed  (10–32)"
     if state.farm then
         fastHint.Text="Random coin · in floor"
-        autoInfo.Text="Instant teleport · fixed interval"
-        pause.Text=string.format("%.1f s",CFG.V2Interval)
+        autoInfo.Text="Dynamic interval · distance / speed"
+        pause.Text=tostring(CFG.V2Speed)
         return
     end
     fastHint.Text=state.under and "Horizontal glide below the floor" or
@@ -1489,6 +1489,13 @@ function ui.teleportV2(dt,now,char,hum,root)
             and (bag.readAt or -1)>pending.start
         local elapsed=now-pending.start
         if counted or gone or moved or elapsed>=0.48 then
+            local latency=session.latency or 0.1
+            if (counted or gone) and elapsed>0 and elapsed<0.6 then
+                latency=math.clamp(latency*0.8+elapsed*0.2,0.03,0.3)
+            end
+            session.latency=latency
+            session.lastPoint=pending.point
+            session.lastAt=now
             ui.endPickup(session)
             session.hold=pending.below
             if counted and state.above then
@@ -1502,23 +1509,52 @@ function ui.teleportV2(dt,now,char,hum,root)
                 (gone and "V2 · coin gone" or pending.issue or "V2 · pickup unconfirmed")
         end
     elseif not session or now>=(session.nextJump or 0) then
-        local coin,goal=ui.farmTarget(nil,now,char,root,false)
-        if coin then
+        -- Keep the randomly selected destination stable during the countdown.
+        local plan=session and session.plan
+        if plan and (not validCoin(plan.coin,now) or (plan.coin.Position-plan.point).Magnitude>1) then
+            session.plan=nil
+            plan=nil
+        end
+        if not plan then
+            local coin,goal=ui.farmTarget(nil,now,char,root,false)
+            if coin then
+                local due=now
+                if session and session.lastPoint then
+                    local d=(coin.Position-session.lastPoint).Magnitude
+                    if d<1000 then
+                        due=session.lastAt+math.max(0,d/CFG.V2Speed-0.4*session.latency)
+                    end
+                end
+                plan={coin=coin,point=coin.Position,goal=goal,due=due}
+                if session then session.plan=plan end
+            end
+        end
+        if not plan then
+            if session then session.nextJump=now+0.1 end
+            farmStatus.Text="V2 · waiting for coins"
+        elseif now<plan.due-0.35 then
+            farmStatus.Text=string.format("V2 · next pickup in %.1f s",plan.due-now)
+        else
+            local coin,goal=plan.coin,plan.goal
             local safe=resting and session.safe
+            local latency=session and session.latency or 0.1
             beginMovement(char,hum,root,"farm")
             if safe then session.safe=safe end
+            session.latency=latency
+            session.plan=plan
             session.awaitCount=nil
             session.direction=goal-root.Position
-            session.hold=ui.v2ContactPoint(coin,root,goal)
-            session.pickup={item=coin,point=coin.Position,below=goal,start=now,count=bag.count}
-            session.nextJump=now+CFG.V2Interval
-            ignored[coin]=now+2*CFG.V2Interval
-            contact=coin
-            farmStatus.Text="V2 · collecting"
-        else
-            if session then session.nextJump=now+0.1 end
-            if resting then return end
-            farmStatus.Text="V2 · waiting for coins"
+            session.hold=goal
+            if now>=plan.due then
+                session.plan=nil
+                session.hold=ui.v2ContactPoint(coin,root,goal)
+                session.pickup={item=coin,point=coin.Position,below=goal,start=now,count=bag.count}
+                ignored[coin]=now+1.6
+                contact=coin
+                farmStatus.Text="V2 · collecting"
+            else
+                farmStatus.Text="V2 · approaching coin"
+            end
         end
     end
     if not session or not session.hold then return end
@@ -1687,11 +1723,12 @@ end
 
 -- The temporary platform must not latch the full-bag state.
 function ui.v2Rest(now,char,hum,root)
-    local due=session.nextJump or now
+    local point,at,latency=session.lastPoint,session.lastAt,session.latency
     aboveStep(char,hum,root,false)
     if session and session.mode=="above" then
         session.v2Map=container
-        session.nextJump=math.max(due,now+0.08)
+        session.lastPoint,session.lastAt,session.latency=point,at,latency
+        session.nextJump=now+0.08
         farmStatus.Text="V2 · above map · "..tostring(bag.count).."/50"
     end
 end
